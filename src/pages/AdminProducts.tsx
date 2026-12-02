@@ -12,6 +12,12 @@ interface ManageCategory {
   subcategories: { id: number; name: string }[];
 }
 
+interface DealItem {
+  productId: number;
+  name: string;
+  quantity: number;
+}
+
 interface ApiProduct {
   id: number;
   name: string;
@@ -20,6 +26,7 @@ interface ApiProduct {
   subcategory: string | null;
   image: string;
   available: boolean;
+  dealItemsJson?: string | null;
 }
 
 const AdminProducts = () => {
@@ -57,6 +64,7 @@ const AdminProducts = () => {
     image: '',
     available: true,
   });
+  const [dealItems, setDealItems] = useState<DealItem[]>([]);
 
   const resetForm = () => {
     setEditingProduct(null);
@@ -68,6 +76,7 @@ const AdminProducts = () => {
       image: '',
       available: true,
     });
+    setDealItems([]);
   };
 
   const saveMutation = useMutation({
@@ -79,6 +88,7 @@ const AdminProducts = () => {
         subcategory: form.subcategory || null,
         image: form.image.trim() || '🍽️',
         available: form.available,
+        dealItemsJson: form.categoryId === 'deals' && dealItems.length > 0 ? JSON.stringify(dealItems) : null,
       };
 
       if (editingProduct) {
@@ -141,6 +151,15 @@ const AdminProducts = () => {
       image: p.image,
       available: p.available,
     });
+    if (p.dealItemsJson) {
+      try {
+        setDealItems(JSON.parse(p.dealItemsJson));
+      } catch {
+        setDealItems([]);
+      }
+    } else {
+      setDealItems([]);
+    }
   };
 
   const currentCategory = categories?.find(c => c.id === form.categoryId);
@@ -217,6 +236,73 @@ const AdminProducts = () => {
                 />
                 Available in menu
               </label>
+
+              {form.categoryId === 'deals' && (
+                <div className="border rounded-lg p-3 space-y-2 bg-muted/30">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold">Deal Items ({dealItems.length} selected)</span>
+                    <select
+                      className="h-8 rounded border px-2 text-xs bg-background max-w-[160px]"
+                      value=""
+                      onChange={e => {
+                        const prodId = Number(e.target.value);
+                        const prod = products?.find(pr => pr.id === prodId);
+                        if (!prod) return;
+                        setDealItems(prev => {
+                          const existing = prev.find(d => d.productId === prod.id);
+                          if (existing) {
+                            return prev.map(d => d.productId === prod.id ? { ...d, quantity: d.quantity + 1 } : d);
+                          }
+                          return [...prev, { productId: prod.id, name: prod.name, quantity: 1 }];
+                        });
+                      }}
+                    >
+                      <option value="">+ Add item to deal</option>
+                      {products?.filter(pr => pr.categoryId !== 'deals').map(pr => (
+                        <option key={pr.id} value={pr.id}>
+                          {pr.name} (₨{pr.price})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {dealItems.length > 0 && (
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {dealItems.map(item => (
+                        <div key={item.productId} className="flex items-center justify-between text-xs bg-background px-2 py-1 rounded border">
+                          <span className="truncate flex-1">{item.name}</span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDealItems(prev =>
+                                  prev
+                                    .map(d => d.productId === item.productId ? { ...d, quantity: d.quantity - 1 } : d)
+                                    .filter(d => d.quantity > 0)
+                                )
+                              }
+                              className="w-5 h-5 rounded border flex items-center justify-center hover:bg-muted"
+                            >
+                              -
+                            </button>
+                            <span className="font-semibold w-4 text-center">{item.quantity}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDealItems(prev =>
+                                  prev.map(d => d.productId === item.productId ? { ...d, quantity: d.quantity + 1 } : d)
+                                )
+                              }
+                              className="w-5 h-5 rounded border flex items-center justify-center hover:bg-muted"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <div className="flex gap-2 mt-4">
               <button

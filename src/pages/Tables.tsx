@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { LogOut, UtensilsCrossed, LayoutGrid, Clock } from 'lucide-react';
+import { LogOut, UtensilsCrossed, LayoutGrid, Clock, ShoppingBag, Truck } from 'lucide-react';
 import type { TableData } from '@/lib/mock-data';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/lib/pos-context';
@@ -77,7 +77,21 @@ const Tables = () => {
             </h1>
             <p className="text-muted-foreground text-sm mt-1">Select a table to start or resume an order</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => navigate('/order/takeaway')}
+              className="px-4 py-2 rounded-xl text-sm font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-all flex items-center gap-2"
+            >
+              <ShoppingBag className="w-4 h-4" />
+              Takeaway
+            </button>
+            <button
+              onClick={() => navigate('/order/delivery')}
+              className="px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-all flex items-center gap-2"
+            >
+              <Truck className="w-4 h-4" />
+              Delivery
+            </button>
             {(['all', 'available', 'occupied', 'reserved'] as const).map(f => (
               <button
                 key={f}

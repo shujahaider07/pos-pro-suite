@@ -18,6 +18,11 @@ const OrderScreen = () => {
   const { userName, userEmail } = useAuth();
   const queryClient = useQueryClient();
 
+  const isTakeaway = tableId === 'takeaway';
+  const isDelivery = tableId === 'delivery';
+  const isNonTableOrder = isTakeaway || isDelivery;
+  const orderType = isTakeaway ? 'Takeaway' : isDelivery ? 'Delivery' : 'Dine-In';
+
   const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000';
 
   interface ChargeSettings {
@@ -39,26 +44,54 @@ const OrderScreen = () => {
   const { data: tableFromApi, isLoading: isTableLoading } = useQuery<TableData | null>({
     queryKey: ['table', tableId],
     queryFn: async () => {
-      if (!tableId) return null;
+      if (!tableId || isNonTableOrder) return null;
       const response = await fetch(`${API_BASE_URL}/api/tables/${tableId}`);
       if (!response.ok) {
         throw new Error('Failed to load table');
       }
       return response.json();
     },
-    enabled: !location.state?.table && !!tableId,
+    enabled: !location.state?.table && !!tableId && !isNonTableOrder,
   });
 
-  const table = (location.state?.table as TableData | undefined) ?? tableFromApi;
+  const table: TableData | null | undefined = isNonTableOrder
+    ? { id: 0, name: orderType, status: 'occupied', capacity: 0 }
+    : ((location.state?.table as TableData | undefined) ?? tableFromApi);
+
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+
+  const cartStorageKey = `pos_cart_${tableId || 'default'}`;
 
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [activeSubcategory, setActiveSubcategory] = useState<string | null>(null);
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(`pos_cart_${tableId || 'default'}`);
+      return saved ? (JSON.parse(saved) as CartItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (cartItems.length > 0) {
+        localStorage.setItem(cartStorageKey, JSON.stringify(cartItems));
+      } else {
+        localStorage.removeItem(cartStorageKey);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [cartItems, cartStorageKey]);
   const [elapsed] = useState(table?.elapsedMinutes || 0);
   const [showPayment, setShowPayment] = useState(false);
   const [showKOT, setShowKOT] = useState(false);
   const [showBill, setShowBill] = useState(false);
+  const [paidBillItems, setPaidBillItems] = useState<CartItem[] | null>(null);
   const [isOrderPaid, setIsOrderPaid] = useState(false);
   const [currentOrderId, setCurrentOrderId] = useState<number | null>(null);
   const [currentOrderNumber, setCurrentOrderNumber] = useState<string | null>(null);
@@ -119,6 +152,15 @@ const OrderScreen = () => {
     },
   });
 
+  const { data: allProducts = [] } = useQuery<Product[]>({
+    queryKey: ['all-products'],
+    queryFn: async () => {
+      const response = await fetch(`${API_BASE_URL}/api/products`);
+      if (!response.ok) return [];
+      return response.json();
+    },
+  });
+
   const { data: products = [], isLoading: isProductsLoading } = useQuery<Product[]>({
     queryKey: ['products', activeCategory, activeSubcategory, search],
     queryFn: async () => {
@@ -154,14 +196,14 @@ const OrderScreen = () => {
   const { data: activeOrder } = useQuery<ActiveOrder | null>({
     queryKey: ['activeOrder', table?.id],
     queryFn: async () => {
-      if (!table?.id) return null;
+      if (!table?.id || isNonTableOrder) return null;
       const response = await fetch(`${API_BASE_URL}/api/orders/active?tableId=${table.id}`);
       if (!response.ok) {
         throw new Error('Failed to load active order');
       }
       return response.json();
     },
-    enabled: !!table?.id,
+    enabled: !!table?.id && !isNonTableOrder,
   });
 
   const currentCategory = categories.find(c => c.id === activeCategory);
@@ -196,7 +238,35 @@ const OrderScreen = () => {
     setCartItems(items);
   }, [activeOrder, cartItems, isProductsLoading, products]);
 
-  const addToCart = (product: Product) => {
+  const addToCart = (product: Product & { dealItemsJson?: string | null }) => {
+    if (product.dealItemsJson) {
+      try {
+        const dealItems: { productId: number; name: string; quantity: number }[] = JSON.parse(product.dealItemsJson);
+        if (Array.isArray(dealItems) && dealItems.length > 0) {
+          setCartItems(prev => {
+            let next = [...prev];
+            for (const di of dealItems) {
+              const matched = allProducts.find(p => p.id === di.productId) ?? products.find(p => p.id === di.productId);
+              if (!matched) continue;
+              const existing = next.find(i => i.product.id === matched.id);
+              if (existing) {
+                next = next.map(i =>
+                  i.product.id === matched.id ? { ...i, quantity: i.quantity + di.quantity } : i
+                );
+              } else {
+                next.push({ product: matched, quantity: di.quantity });
+              }
+            }
+            return next;
+          });
+          toast.success(`${product.name} (${dealItems.length} items) added`);
+          return;
+        }
+      } catch {
+        // fallback to normal add if invalid JSON
+      }
+    }
+
     setCartItems(prev => {
       const existing = prev.find(i => i.product.id === product.id);
       if (existing) return prev.map(i => i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i);
@@ -280,7 +350,11 @@ const OrderScreen = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          tableId: table.id,
+          tableId: isNonTableOrder ? null : table.id,
+          orderType,
+          customerName: customerName.trim() || null,
+          customerPhone: customerPhone.trim() || null,
+          deliveryAddress: deliveryAddress.trim() || null,
           items: cartItems.map(item => ({
             productId: item.product.id,
             quantity: item.quantity,
@@ -328,6 +402,10 @@ const OrderScreen = () => {
     },
     onSuccess: () => {
       clearKOTState(currentOrderId, table?.id);
+      setPaidBillItems([...cartItems]);
+      setCartItems([]);
+      setCurrentOrderId(null);
+      setCurrentOrderNumber(null);
       queryClient.invalidateQueries({ queryKey: ['tables'] });
       queryClient.invalidateQueries({ queryKey: ['table', tableId] });
       queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
@@ -408,7 +486,11 @@ const OrderScreen = () => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            tableId: table.id,
+            tableId: isNonTableOrder ? null : table.id,
+            orderType,
+            customerName: customerName.trim() || null,
+            customerPhone: customerPhone.trim() || null,
+            deliveryAddress: deliveryAddress.trim() || null,
             items: cartItems.map(item => ({
               productId: item.product.id,
               quantity: item.quantity,
@@ -513,7 +595,11 @@ const OrderScreen = () => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            tableId: table.id,
+            tableId: isNonTableOrder ? null : table.id,
+            orderType,
+            customerName: customerName.trim() || null,
+            customerPhone: customerPhone.trim() || null,
+            deliveryAddress: deliveryAddress.trim() || null,
             items: cartItems.map(item => ({
               productId: item.product.id,
               quantity: item.quantity,
@@ -602,7 +688,9 @@ const OrderScreen = () => {
           </button>
           <div className="flex items-center gap-2">
             <UtensilsCrossed className="w-4 h-4 text-primary" />
-            <span className="font-bold">Table {table.name}</span>
+            <span className="font-bold">
+              {isNonTableOrder ? orderType : `Table ${table.name}`}
+            </span>
           </div>
           <div className="flex-1 relative ml-4">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -615,6 +703,37 @@ const OrderScreen = () => {
             />
           </div>
         </div>
+
+        {isNonTableOrder && (
+          <div className="px-6 py-2.5 bg-muted/40 border-b flex flex-wrap items-center gap-3">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {orderType} Details:
+            </span>
+            <input
+              type="text"
+              value={customerName}
+              onChange={e => setCustomerName(e.target.value)}
+              placeholder="Customer Name (optional)"
+              className="h-8 px-3 rounded-lg border bg-background text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 w-44"
+            />
+            <input
+              type="text"
+              value={customerPhone}
+              onChange={e => setCustomerPhone(e.target.value)}
+              placeholder="Phone Number"
+              className="h-8 px-3 rounded-lg border bg-background text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 w-36"
+            />
+            {isDelivery && (
+              <input
+                type="text"
+                value={deliveryAddress}
+                onChange={e => setDeliveryAddress(e.target.value)}
+                placeholder="Delivery Address"
+                className="h-8 px-3 rounded-lg border bg-background text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 flex-1 min-w-[200px]"
+              />
+            )}
+          </div>
+        )}
 
         {/* Categories */}
         <div className="px-6 py-3 border-b">
@@ -744,7 +863,7 @@ const OrderScreen = () => {
       {showBill && (
         <BillReceipt
           table={table}
-          items={cartItems}
+          items={isOrderPaid && paidBillItems ? paidBillItems : cartItems}
           orderNumber={currentOrderNumber}
           serverName={userName || 'Staff'}
           isPaid={isOrderPaid}
@@ -755,6 +874,7 @@ const OrderScreen = () => {
           onClose={() => {
             setShowBill(false);
             if (isOrderPaid) {
+              setPaidBillItems(null);
               setCartItems([]);
               setCurrentOrderId(null);
               setCurrentOrderNumber(null);
