@@ -165,14 +165,31 @@ interface BillReceiptProps {
   items: CartItem[];
   orderNumber?: string | null;
   serverName?: string | null;
+  orderType?: string;
+  customerName?: string;
+  customerPhone?: string;
+  deliveryAddress?: string;
   isPaid?: boolean;
   onProceedPayment?: () => void;
   onClose: () => void;
 }
 
-export const BillReceipt = ({ table, items, orderNumber, serverName, isPaid, onProceedPayment, onClose }: BillReceiptProps) => {
+export const BillReceipt = ({
+  table,
+  items,
+  orderNumber,
+  serverName,
+  orderType = 'Dine-In',
+  customerName,
+  customerPhone,
+  deliveryAddress,
+  isPaid,
+  onProceedPayment,
+  onClose,
+}: BillReceiptProps) => {
   const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000';
   const now = new Date();
+  const isNonTableOrder = orderType === 'Takeaway' || orderType === 'Delivery';
 
   const { data: chargeSettings } = useQuery<ChargeSettings>({
     queryKey: ['charges'],
@@ -221,9 +238,31 @@ export const BillReceipt = ({ table, items, orderNumber, serverName, isPaid, onP
           </div>
 
           <div className="flex justify-between text-xs text-muted-foreground">
-            <span>Table: {table.name}</span>
+            <span>{isNonTableOrder ? `Order Type: ${orderType}` : `Table: ${table.name}`}</span>
             <span>{displayOrderNumber}</span>
           </div>
+          {isNonTableOrder && (
+            <div className="rounded-lg border border-dashed p-2 space-y-1 text-xs">
+              {customerName && (
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">Customer</span>
+                  <span className="font-semibold text-right break-words">{customerName}</span>
+                </div>
+              )}
+              {customerPhone && (
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">Phone</span>
+                  <span className="font-semibold text-right break-all">{customerPhone}</span>
+                </div>
+              )}
+              {orderType === 'Delivery' && deliveryAddress && (
+                <div className="space-y-0.5">
+                  <span className="text-muted-foreground">Delivery Address</span>
+                  <p className="font-semibold whitespace-pre-wrap break-words">{deliveryAddress}</p>
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex justify-between text-xs text-muted-foreground">
             <span>{now.toLocaleDateString()}</span>
             <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
@@ -267,7 +306,9 @@ export const BillReceipt = ({ table, items, orderNumber, serverName, isPaid, onP
             </div>
           </div>
 
-          <p className="text-center text-xs text-muted-foreground mt-2">Thank you for dining with us!</p>
+          <p className="text-center text-xs text-muted-foreground mt-2">
+            {isNonTableOrder ? 'Thank you for your order!' : 'Thank you for dining with us!'}
+          </p>
         </div>
 
         <div className="p-4 border-t flex flex-col sm:flex-row gap-2 no-print">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useParams, useNavigate, type Location } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Search, ArrowLeft, UtensilsCrossed } from 'lucide-react';
@@ -75,6 +75,10 @@ const OrderScreen = () => {
       return [];
     }
   });
+  const cartEditedTableIdRef = useRef<string | null>(null);
+  const markCartEdited = () => {
+    cartEditedTableIdRef.current = tableId || 'default';
+  };
 
   useEffect(() => {
     try {
@@ -193,7 +197,12 @@ const OrderScreen = () => {
     items: ActiveOrderItem[];
   };
 
-  const { data: activeOrder } = useQuery<ActiveOrder | null>({
+  const {
+    data: activeOrder,
+    dataUpdatedAt: activeOrderUpdatedAt,
+    isFetchedAfterMount: activeOrderFetchedAfterMount,
+    isSuccess: activeOrderLoaded,
+  } = useQuery<ActiveOrder | null>({
     queryKey: ['activeOrder', table?.id],
     queryFn: async () => {
       if (!table?.id || isNonTableOrder) return null;
@@ -209,36 +218,51 @@ const OrderScreen = () => {
   const currentCategory = categories.find(c => c.id === activeCategory);
 
   useEffect(() => {
-    if (!activeOrder || !activeOrder.items || activeOrder.items.length === 0) return;
-    if (cartItems.length > 0) return;
-    if (isProductsLoading) return;
+    if (!table?.id || isNonTableOrder || !activeOrderLoaded || !activeOrderFetchedAfterMount) return;
+
+    const cartWasEdited = cartEditedTableIdRef.current === (tableId || 'default');
+
+    if (!activeOrder) {
+      setCurrentOrderId(null);
+      setCurrentOrderNumber(null);
+      if (!cartWasEdited) {
+        setCartItems([]);
+      }
+      return;
+    }
 
     setCurrentOrderId(activeOrder.id);
     setCurrentOrderNumber(activeOrder.orderNumber);
+    if (cartWasEdited || isProductsLoading) return;
 
     const items: CartItem[] = activeOrder.items.map(item => {
       const matchedProduct = products.find(p => p.id === item.productId);
-      const product: Product =
-        matchedProduct ??
-        {
-          id: item.productId,
-          name: item.name,
-          price: item.price,
-          category: 'unknown',
-          image: '🍽️',
-          available: true,
-        };
-
-      return {
-        product,
-        quantity: item.quantity,
+      const product: Product = matchedProduct ?? {
+        id: item.productId,
+        name: item.name,
+        price: item.price,
+        category: 'unknown',
+        image: '🍽️',
+        available: true,
       };
+
+      return { product, quantity: item.quantity };
     });
 
     setCartItems(items);
-  }, [activeOrder, cartItems, isProductsLoading, products]);
-
+  }, [
+    activeOrder,
+    activeOrderFetchedAfterMount,
+    activeOrderLoaded,
+    activeOrderUpdatedAt,
+    isNonTableOrder,
+    isProductsLoading,
+    products,
+    table?.id,
+    tableId,
+  ]);
   const addToCart = (product: Product & { dealItemsJson?: string | null }) => {
+    markCartEdited();
     if (product.dealItemsJson) {
       try {
         const dealItems: { productId: number; name: string; quantity: number }[] = JSON.parse(product.dealItemsJson);
@@ -276,6 +300,7 @@ const OrderScreen = () => {
   };
 
   const updateQuantity = (productId: number, delta: number) => {
+    markCartEdited();
     setCartItems(prev => prev.map(i => {
       if (i.product.id !== productId) return i;
       const newQty = i.quantity + delta;
@@ -284,10 +309,12 @@ const OrderScreen = () => {
   };
 
   const removeItem = (productId: number) => {
+    markCartEdited();
     setCartItems(prev => prev.filter(i => i.product.id !== productId));
   };
 
   const clearCart = () => {
+    markCartEdited();
     setCartItems([]);
     toast.info('Cart cleared');
   };
@@ -866,6 +893,10 @@ const OrderScreen = () => {
           items={isOrderPaid && paidBillItems ? paidBillItems : cartItems}
           orderNumber={currentOrderNumber}
           serverName={userName || 'Staff'}
+          orderType={orderType}
+          customerName={customerName.trim()}
+          customerPhone={customerPhone.trim()}
+          deliveryAddress={deliveryAddress.trim()}
           isPaid={isOrderPaid}
           onProceedPayment={() => {
             setShowBill(false);
