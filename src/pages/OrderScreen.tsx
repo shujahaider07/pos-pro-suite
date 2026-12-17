@@ -12,14 +12,14 @@ import { toast } from 'sonner';
 import { useAuth } from '@/lib/pos-context';
 
 const OrderScreen = () => {
-  const { tableId } = useParams();
+  const { tableId, orderId: routeOrderId } = useParams();
   const navigate = useNavigate();
   const location = useLocation() as Location & { state?: { table?: TableData } };
   const { userName, userEmail } = useAuth();
   const queryClient = useQueryClient();
 
   const isTakeaway = tableId === 'takeaway';
-  const isDelivery = tableId === 'delivery';
+  const isDelivery = tableId === 'delivery' || location.pathname.startsWith('/order/delivery');
   const isNonTableOrder = isTakeaway || isDelivery;
   const orderType = isTakeaway ? 'Takeaway' : isDelivery ? 'Delivery' : 'Dine-In';
 
@@ -61,15 +61,17 @@ const OrderScreen = () => {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [deliveryCharges, setDeliveryCharges] = useState<number>(0);
+  const [riderName, setRiderName] = useState('');
 
-  const cartStorageKey = `pos_cart_${tableId || 'default'}`;
+  const cartStorageKey = routeOrderId ? `pos_cart_delivery_${routeOrderId}` : `pos_cart_${tableId || 'default'}`;
 
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [activeSubcategory, setActiveSubcategory] = useState<string | null>(null);
   const [cartItems, setCartItems] = useState<CartItem[]>(() => {
     try {
-      const saved = localStorage.getItem(`pos_cart_${tableId || 'default'}`);
+      const saved = localStorage.getItem(cartStorageKey);
       return saved ? (JSON.parse(saved) as CartItem[]) : [];
     } catch {
       return [];
@@ -159,7 +161,7 @@ const OrderScreen = () => {
   const { data: allProducts = [] } = useQuery<Product[]>({
     queryKey: ['all-products'],
     queryFn: async () => {
-      const response = await fetch(`${API_BASE_URL}/api/products`);
+      const response = await fetch(`${API_BASE_URL}/api/products?availableOnly=true`);
       if (!response.ok) return [];
       return response.json();
     },
@@ -169,6 +171,7 @@ const OrderScreen = () => {
     queryKey: ['products', activeCategory, activeSubcategory, search],
     queryFn: async () => {
       const params = new URLSearchParams();
+      params.append('availableOnly', 'true');
       if (activeCategory && activeCategory !== 'all') params.append('categoryId', activeCategory);
       if (activeSubcategory) params.append('subcategory', activeSubcategory);
       if (search) params.append('search', search);
@@ -196,6 +199,54 @@ const OrderScreen = () => {
     orderNumber: string;
     items: ActiveOrderItem[];
   };
+
+  const { data: deliveryOrderById } = useQuery<{
+    id: number;
+    orderNumber: string;
+    status: string;
+    customerName?: string | null;
+    customerPhone?: string | null;
+    deliveryAddress?: string | null;
+    deliveryCharges?: number;
+    riderName?: string | null;
+    items: ActiveOrderItem[];
+  } | null>({
+    queryKey: ['deliveryOrder', routeOrderId],
+    queryFn: async () => {
+      if (!routeOrderId) return null;
+      const res = await fetch(`${API_BASE_URL}/api/orders/${routeOrderId}`);
+      if (!res.ok) return null;
+      return res.json();
+    },
+    enabled: !!routeOrderId,
+  });
+
+  useEffect(() => {
+    if (!deliveryOrderById || isProductsLoading) return;
+    setCurrentOrderId(deliveryOrderById.id);
+    setCurrentOrderNumber(deliveryOrderById.orderNumber);
+    if (deliveryOrderById.customerName) setCustomerName(deliveryOrderById.customerName);
+    if (deliveryOrderById.customerPhone) setCustomerPhone(deliveryOrderById.customerPhone);
+    if (deliveryOrderById.deliveryAddress) setDeliveryAddress(deliveryOrderById.deliveryAddress);
+    if (typeof deliveryOrderById.deliveryCharges === 'number') setDeliveryCharges(deliveryOrderById.deliveryCharges);
+    if (deliveryOrderById.riderName) setRiderName(deliveryOrderById.riderName);
+
+    if (cartEditedTableIdRef.current !== (tableId || 'default') && deliveryOrderById.items?.length) {
+      const items: CartItem[] = deliveryOrderById.items.map(item => {
+        const matched = allProducts.find(p => p.id === item.productId) ?? products.find(p => p.id === item.productId);
+        const product: Product = matched ?? {
+          id: item.productId,
+          name: item.name,
+          price: item.price,
+          category: 'unknown',
+          image: '🍽️',
+          available: true,
+        };
+        return { product, quantity: item.quantity };
+      });
+      setCartItems(items);
+    }
+  }, [deliveryOrderById, isProductsLoading, allProducts, products, tableId]);
 
   const {
     data: activeOrder,
@@ -263,34 +314,6 @@ const OrderScreen = () => {
   ]);
   const addToCart = (product: Product & { dealItemsJson?: string | null }) => {
     markCartEdited();
-    if (product.dealItemsJson) {
-      try {
-        const dealItems: { productId: number; name: string; quantity: number }[] = JSON.parse(product.dealItemsJson);
-        if (Array.isArray(dealItems) && dealItems.length > 0) {
-          setCartItems(prev => {
-            let next = [...prev];
-            for (const di of dealItems) {
-              const matched = allProducts.find(p => p.id === di.productId) ?? products.find(p => p.id === di.productId);
-              if (!matched) continue;
-              const existing = next.find(i => i.product.id === matched.id);
-              if (existing) {
-                next = next.map(i =>
-                  i.product.id === matched.id ? { ...i, quantity: i.quantity + di.quantity } : i
-                );
-              } else {
-                next.push({ product: matched, quantity: di.quantity });
-              }
-            }
-            return next;
-          });
-          toast.success(`${product.name} (${dealItems.length} items) added`);
-          return;
-        }
-      } catch {
-        // fallback to normal add if invalid JSON
-      }
-    }
-
     setCartItems(prev => {
       const existing = prev.find(i => i.product.id === product.id);
       if (existing) return prev.map(i => i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i);
@@ -345,6 +368,8 @@ const OrderScreen = () => {
             productId: item.product.id,
             quantity: item.quantity,
           })),
+          deliveryCharges: isDelivery ? deliveryCharges : 0,
+          riderName: isDelivery ? (riderName.trim() || null) : null,
         }),
       });
 
@@ -356,6 +381,7 @@ const OrderScreen = () => {
       queryClient.invalidateQueries({ queryKey: ['tables'] });
       queryClient.invalidateQueries({ queryKey: ['table', tableId] });
       queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
+      queryClient.invalidateQueries({ queryKey: ['activeDeliveries'] });
     },
     onError: () => {
       toast.error('Failed to update order');
@@ -382,6 +408,8 @@ const OrderScreen = () => {
           customerName: customerName.trim() || null,
           customerPhone: customerPhone.trim() || null,
           deliveryAddress: deliveryAddress.trim() || null,
+          deliveryCharges: isDelivery ? deliveryCharges : 0,
+          riderName: isDelivery ? (riderName.trim() || null) : null,
           items: cartItems.map(item => ({
             productId: item.product.id,
             quantity: item.quantity,
@@ -404,6 +432,7 @@ const OrderScreen = () => {
       queryClient.invalidateQueries({ queryKey: ['tables'] });
       queryClient.invalidateQueries({ queryKey: ['table', tableId] });
       queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
+      queryClient.invalidateQueries({ queryKey: ['activeDeliveries'] });
       if (mode === 'payment') {
         setIsOrderPaid(false);
         setShowBill(true);
@@ -436,6 +465,7 @@ const OrderScreen = () => {
       queryClient.invalidateQueries({ queryKey: ['tables'] });
       queryClient.invalidateQueries({ queryKey: ['table', tableId] });
       queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
+      queryClient.invalidateQueries({ queryKey: ['activeDeliveries'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       toast.success('Payment completed!');
       setIsOrderPaid(true);
@@ -463,6 +493,7 @@ const OrderScreen = () => {
       queryClient.invalidateQueries({ queryKey: ['tables'] });
       queryClient.invalidateQueries({ queryKey: ['table', tableId] });
       queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
+      queryClient.invalidateQueries({ queryKey: ['activeDeliveries'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       toast.info('Order held');
       navigate('/tables');
@@ -489,6 +520,7 @@ const OrderScreen = () => {
       queryClient.invalidateQueries({ queryKey: ['tables'] });
       queryClient.invalidateQueries({ queryKey: ['table', tableId] });
       queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
+      queryClient.invalidateQueries({ queryKey: ['activeDeliveries'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       toast.error('Order cancelled');
       navigate('/tables');
@@ -518,6 +550,8 @@ const OrderScreen = () => {
             customerName: customerName.trim() || null,
             customerPhone: customerPhone.trim() || null,
             deliveryAddress: deliveryAddress.trim() || null,
+          deliveryCharges: isDelivery ? deliveryCharges : 0,
+          riderName: isDelivery ? (riderName.trim() || null) : null,
             items: cartItems.map(item => ({
               productId: item.product.id,
               quantity: item.quantity,
@@ -535,6 +569,7 @@ const OrderScreen = () => {
           queryClient.invalidateQueries({ queryKey: ['tables'] });
           queryClient.invalidateQueries({ queryKey: ['table', tableId] });
           queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
+      queryClient.invalidateQueries({ queryKey: ['activeDeliveries'] });
         }
       } catch (err) {
         console.error('Failed to auto-create order for KOT', err);
@@ -554,6 +589,7 @@ const OrderScreen = () => {
         queryClient.invalidateQueries({ queryKey: ['tables'] });
         queryClient.invalidateQueries({ queryKey: ['table', tableId] });
         queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
+      queryClient.invalidateQueries({ queryKey: ['activeDeliveries'] });
       } catch (err) {
         console.error('Failed to update order for KOT', err);
       }
@@ -627,6 +663,8 @@ const OrderScreen = () => {
             customerName: customerName.trim() || null,
             customerPhone: customerPhone.trim() || null,
             deliveryAddress: deliveryAddress.trim() || null,
+          deliveryCharges: isDelivery ? deliveryCharges : 0,
+          riderName: isDelivery ? (riderName.trim() || null) : null,
             items: cartItems.map(item => ({
               productId: item.product.id,
               quantity: item.quantity,
@@ -643,6 +681,7 @@ const OrderScreen = () => {
           queryClient.invalidateQueries({ queryKey: ['tables'] });
           queryClient.invalidateQueries({ queryKey: ['table', tableId] });
           queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
+      queryClient.invalidateQueries({ queryKey: ['activeDeliveries'] });
         }
       } catch (err) {
         console.error('Failed to auto-create order for bill', err);
@@ -691,6 +730,7 @@ const OrderScreen = () => {
       queryClient.invalidateQueries({ queryKey: ['tables'] });
       queryClient.invalidateQueries({ queryKey: ['table', tableId] });
       queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
+      queryClient.invalidateQueries({ queryKey: ['activeDeliveries'] });
       toast.error('Order cancelled');
       navigate('/tables');
     }
@@ -751,13 +791,30 @@ const OrderScreen = () => {
               className="h-8 px-3 rounded-lg border bg-background text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 w-36"
             />
             {isDelivery && (
-              <input
-                type="text"
-                value={deliveryAddress}
-                onChange={e => setDeliveryAddress(e.target.value)}
-                placeholder="Delivery Address"
-                className="h-8 px-3 rounded-lg border bg-background text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 flex-1 min-w-[200px]"
-              />
+              <>
+                <input
+                  type="text"
+                  value={deliveryAddress}
+                  onChange={e => setDeliveryAddress(e.target.value)}
+                  placeholder="Delivery Address"
+                  className="h-8 px-3 rounded-lg border bg-background text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 flex-1 min-w-[200px]"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={deliveryCharges || ''}
+                  onChange={e => setDeliveryCharges(Math.max(0, Number(e.target.value) || 0))}
+                  placeholder="Delivery Charges (Rs)"
+                  className="h-8 px-3 rounded-lg border bg-background text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 w-40"
+                />
+                <input
+                  type="text"
+                  value={riderName}
+                  onChange={e => setRiderName(e.target.value)}
+                  placeholder="Rider Name"
+                  className="h-8 px-3 rounded-lg border bg-background text-xs focus:outline-none focus:ring-2 focus:ring-primary/30 w-36"
+                />
+              </>
             )}
           </div>
         )}
@@ -816,7 +873,7 @@ const OrderScreen = () => {
           ) : (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                {products.map(product => (
+                {products.filter(p => p.available).map(product => (
                   <ProductCard key={product.id} product={product} onAdd={addToCart} />
                 ))}
               </div>
@@ -845,6 +902,7 @@ const OrderScreen = () => {
           onCancelOrder={handleCancelOrder}
           onClearCart={clearCart}
           elapsedMinutes={elapsed}
+          deliveryCharges={isDelivery ? deliveryCharges : 0}
         />
       </div>
 
@@ -864,6 +922,7 @@ const OrderScreen = () => {
               queryClient.invalidateQueries({ queryKey: ['tables'] });
               queryClient.invalidateQueries({ queryKey: ['table', tableId] });
               queryClient.invalidateQueries({ queryKey: ['activeOrder'] });
+      queryClient.invalidateQueries({ queryKey: ['activeDeliveries'] });
               toast.success('Payment completed!');
               setIsOrderPaid(true);
               setShowBill(true);
@@ -897,6 +956,8 @@ const OrderScreen = () => {
           customerName={customerName.trim()}
           customerPhone={customerPhone.trim()}
           deliveryAddress={deliveryAddress.trim()}
+          deliveryCharges={isDelivery ? deliveryCharges : 0}
+          riderName={riderName.trim()}
           isPaid={isOrderPaid}
           onProceedPayment={() => {
             setShowBill(false);

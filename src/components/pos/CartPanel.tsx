@@ -22,11 +22,12 @@ interface CartPanelProps {
   onCancelOrder: () => void;
   onClearCart: () => void;
   elapsedMinutes: number;
+  deliveryCharges?: number;
 }
 
 const CartPanel = ({
   table, items, onUpdateQuantity, onRemoveItem,
-  onPrintKOT, onPrintBill, onHoldOrder, onProceedPayment, onCancelOrder, onClearCart, elapsedMinutes,
+  onPrintKOT, onPrintBill, onHoldOrder, onProceedPayment, onCancelOrder, onClearCart, elapsedMinutes, deliveryCharges = 0,
 }: CartPanelProps) => {
   const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000';
 
@@ -44,7 +45,7 @@ const CartPanel = ({
   const serviceRate = chargeSettings?.serviceEnabled ? chargeSettings.servicePercent / 100 : 0;
   const tax = Math.round(subtotal * taxRate);
   const serviceCharge = Math.round(subtotal * serviceRate);
-  const grandTotal = subtotal + tax + serviceCharge;
+  const grandTotal = subtotal + tax + serviceCharge + deliveryCharges;
 
   return (
     <div className="flex flex-col h-full bg-card border-l">
@@ -129,6 +130,11 @@ const CartPanel = ({
             {chargeSettings?.serviceEnabled && (
               <div className="flex justify-between text-muted-foreground">
                 <span>Service ({chargeSettings.servicePercent}%)</span><span>₨{serviceCharge.toLocaleString()}</span>
+              </div>
+            )}
+            {deliveryCharges > 0 && (
+              <div className="flex justify-between text-muted-foreground">
+                <span>Delivery Charges</span><span>₨{deliveryCharges.toLocaleString()}</span>
               </div>
             )}
             <div className="flex justify-between font-bold text-lg pt-2 border-t">

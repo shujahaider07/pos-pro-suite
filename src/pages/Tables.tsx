@@ -7,6 +7,19 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/lib/pos-context';
 import TableCard from '@/components/pos/TableCard';
 
+interface ActiveDelivery {
+  id: number;
+  orderNumber: string;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  deliveryAddress?: string | null;
+  riderName?: string | null;
+  totalAmount: number;
+  status: string;
+  createdAt: string;
+  itemsCount: number;
+}
+
 const Tables = () => {
   const [filter, setFilter] = useState<'all' | 'available' | 'occupied' | 'reserved'>('all');
   const navigate = useNavigate();
@@ -23,6 +36,16 @@ const Tables = () => {
       }
       return response.json();
     },
+  });
+
+  const { data: activeDeliveries = [] } = useQuery<ActiveDelivery[]>({
+    queryKey: ['activeDeliveries'],
+    queryFn: async () => {
+      const response = await fetch(`${API_BASE_URL}/api/orders/deliveries/active`);
+      if (!response.ok) return [];
+      return response.json();
+    },
+    refetchInterval: 15000,
   });
 
   const filtered = filter === 'all' ? tables : tables.filter(t => t.status === filter);
@@ -107,6 +130,54 @@ const Tables = () => {
             ))}
           </div>
         </div>
+
+        {/* Active Deliveries */}
+        {activeDeliveries.length > 0 && (
+          <div className="mb-8">
+            <h2 className="text-base font-bold flex items-center gap-2 mb-3">
+              <Truck className="w-4 h-4 text-emerald-600" />
+              Active / Pending Deliveries ({activeDeliveries.length})
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {activeDeliveries.map(del => {
+                const utcStr = del.createdAt.endsWith('Z') || del.createdAt.includes('+') ? del.createdAt : `${del.createdAt}Z`;
+                const mins = Math.max(0, Math.floor((Date.now() - new Date(utcStr).getTime()) / 60000));
+                return (
+                  <div
+                    key={del.id}
+                    onClick={() => navigate(`/order/delivery/${del.id}`)}
+                    className="bg-card rounded-2xl border-2 border-emerald-500/30 p-4 cursor-pointer hover:shadow-elevated hover:border-emerald-500 transition-all"
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="font-bold text-sm text-emerald-700 dark:text-emerald-400">
+                        🚚 {del.orderNumber}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                        {del.status === 'Held' ? 'On Hold' : 'Active'} • {mins}m
+                      </span>
+                    </div>
+                    <p className="font-semibold text-sm truncate">
+                      {del.customerName || 'Walk-in / Delivery Customer'}
+                    </p>
+                    {del.customerPhone && (
+                      <p className="text-xs text-muted-foreground mt-0.5">{del.customerPhone}</p>
+                    )}
+                    {del.deliveryAddress && (
+                      <p className="text-xs text-muted-foreground truncate mt-0.5">{del.deliveryAddress}</p>
+                    )}
+                    {del.riderName && (
+                      <p className="text-xs font-medium text-primary mt-0.5">🏍️ Rider: {del.riderName}</p>
+                    )}
+                    <div className="flex items-center justify-between mt-3 pt-2 border-t text-xs">
+                      <span className="text-muted-foreground">{del.itemsCount} items</span>
+                      <span className="font-bold text-sm text-primary">₨{del.totalAmount.toLocaleString()}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Table Grid */}
         {isLoading && (

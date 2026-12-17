@@ -129,12 +129,36 @@ const KOTReceipt = ({
           <div className="border-t border-dashed" />
 
           <div className="space-y-2">
-            {displayItems.map(item => (
-              <div key={item.product.id} className="flex justify-between items-center">
-                <span className="font-medium">{item.product.name}</span>
-                <span className="font-black text-base">x{item.quantity}</span>
-              </div>
-            ))}
+            {displayItems.map(item => {
+              const dealItemsJson = (item.product as { dealItemsJson?: string | null }).dealItemsJson;
+              let dealSubItems: { productId: number; name: string; quantity: number }[] = [];
+              if (dealItemsJson) {
+                try {
+                  const parsed = JSON.parse(dealItemsJson);
+                  if (Array.isArray(parsed)) dealSubItems = parsed;
+                } catch {
+                  // ignore
+                }
+              }
+              return (
+                <div key={item.product.id} className="space-y-0.5">
+                  <div className="flex justify-between items-center">
+                    <span className="font-medium">{item.product.name}</span>
+                    <span className="font-black text-base">x{item.quantity}</span>
+                  </div>
+                  {dealSubItems.length > 0 && (
+                    <div className="pl-3 space-y-0.5 text-xs text-muted-foreground">
+                      {dealSubItems.map(sub => (
+                        <div key={sub.productId} className="flex justify-between">
+                          <span>• {sub.name}</span>
+                          <span>x{sub.quantity * item.quantity}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <div className="border-t border-dashed" />
@@ -169,6 +193,8 @@ interface BillReceiptProps {
   customerName?: string;
   customerPhone?: string;
   deliveryAddress?: string;
+  deliveryCharges?: number;
+  riderName?: string;
   isPaid?: boolean;
   onProceedPayment?: () => void;
   onClose: () => void;
@@ -183,6 +209,8 @@ export const BillReceipt = ({
   customerName,
   customerPhone,
   deliveryAddress,
+  deliveryCharges = 0,
+  riderName,
   isPaid,
   onProceedPayment,
   onClose,
@@ -205,7 +233,7 @@ export const BillReceipt = ({
   const serviceRate = chargeSettings?.serviceEnabled ? chargeSettings.servicePercent / 100 : 0;
   const tax = Math.round(subtotal * taxRate);
   const serviceCharge = Math.round(subtotal * serviceRate);
-  const grandTotal = subtotal + tax + serviceCharge;
+  const grandTotal = subtotal + tax + serviceCharge + deliveryCharges;
 
   const displayOrderNumber = orderNumber ?? table.orderId ?? `ORD-${2043 + table.id}`;
 
@@ -261,6 +289,12 @@ export const BillReceipt = ({
                   <p className="font-semibold whitespace-pre-wrap break-words">{deliveryAddress}</p>
                 </div>
               )}
+              {orderType === 'Delivery' && riderName && (
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">Rider</span>
+                  <span className="font-semibold text-right">{riderName}</span>
+                </div>
+              )}
             </div>
           )}
           <div className="flex justify-between text-xs text-muted-foreground">
@@ -274,11 +308,17 @@ export const BillReceipt = ({
 
           <div className="border-t border-dashed" />
 
-          <div className="space-y-2">
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-12 text-[11px] font-bold text-muted-foreground border-b border-dashed pb-1">
+              <span className="col-span-6">Item Name</span>
+              <span className="col-span-2 text-center">Qty</span>
+              <span className="col-span-4 text-right">Price</span>
+            </div>
             {items.map(item => (
-              <div key={item.product.id} className="flex justify-between">
-                <span>{item.product.name} x{item.quantity}</span>
-                <span>₨{(item.product.price * item.quantity).toLocaleString()}</span>
+              <div key={item.product.id} className="grid grid-cols-12 text-xs items-start py-0.5">
+                <span className="col-span-6 font-medium pr-1 break-words">{item.product.name}</span>
+                <span className="col-span-2 text-center">x{item.quantity}</span>
+                <span className="col-span-4 text-right">₨{(item.product.price * item.quantity).toLocaleString()}</span>
               </div>
             ))}
           </div>
@@ -298,6 +338,12 @@ export const BillReceipt = ({
               <div className="flex justify-between text-xs text-muted-foreground">
                 <span>Service ({chargeSettings.servicePercent}%)</span>
                 <span>₨{serviceCharge.toLocaleString()}</span>
+              </div>
+            )}
+            {deliveryCharges > 0 && (
+              <div className="flex justify-between text-xs text-muted-foreground">
+                <span>Delivery Charges</span>
+                <span>₨{deliveryCharges.toLocaleString()}</span>
               </div>
             )}
             <div className="border-t border-dashed pt-1 flex justify-between font-bold text-base">

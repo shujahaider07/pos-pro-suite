@@ -38,6 +38,7 @@ const App = () => (
           <Routes>
             <Route path="/" element={<Login />} />
             <Route path="/tables" element={<ProtectedRoute><Tables /></ProtectedRoute>} />
+            <Route path="/order/delivery/:orderId" element={<ProtectedRoute><OrderScreen /></ProtectedRoute>} />
             <Route path="/order/:tableId" element={<ProtectedRoute><OrderScreen /></ProtectedRoute>} />
             <Route path="/admin" element={<ProtectedRoute requiredRole="admin"><AdminDashboard /></ProtectedRoute>} />
             <Route path="/admin/sales" element={<ProtectedRoute requiredRole="admin"><AdminSales /></ProtectedRoute>} />
